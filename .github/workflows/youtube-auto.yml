@@ -30,12 +30,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Install browser
+      - name: Install Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Install free narration
+        run: |
+          python3 -m pip install --user edge-tts
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Generate AI video
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TTS_PROVIDER: edge
+          EDGE_TTS_VOICE: en-US-AndrewNeural
+          OPENAI_API_KEY: ""
         run: |
           node bin/cli.js create "3 Amazing Facts About Space" --recipe faceless-history
 

@@ -9,13 +9,11 @@ permissions:
 
 jobs:
   generate:
-    
-runs-on: ubuntu-24.04
-
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
-      - name: Download project
+      - name: Download repository
         uses: actions/checkout@v4
 
       - name: Set up Node.js
@@ -27,18 +25,25 @@ runs-on: ubuntu-24.04
       - name: Install dependencies
         run: npm ci
 
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Install browser
         run: npx playwright install --with-deps chromium
 
-      - name: Generate video
+      - name: Generate AI video
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: node bin/cli.js create "3 Amazing Facts About Space" --recipe faceless-history
+        run: |
+          node bin/cli.js create "3 Amazing Facts About Space" --recipe faceless-history
 
-      - name: Save MP4
+      - name: Save generated MP4
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: generated-video
           path: "**/*.mp4"
           if-no-files-found: warn
+          retention-days: 7

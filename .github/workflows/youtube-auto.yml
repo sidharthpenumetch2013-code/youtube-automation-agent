@@ -1,5 +1,5 @@
 
-name: Generate Free AI Video
+name: Generate Trending AI Video
 
 on:
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
       STOCK_BROLL_ENABLED: "false"
       OPENAI_API_KEY: ""
       GEMINI_API_KEY: ""
+      TZ: America/New_York
 
     steps:
       - name: Download repository
@@ -42,7 +43,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          /usr/bin/ffmpeg -version
 
       - name: Install Chromium
         run: |
@@ -68,6 +68,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/piper-env"
           "$RUNNER_TEMP/piper-env/bin/pip" install piper-tts==1.4.2
+
           echo "$RUNNER_TEMP/piper-env/bin" >> "$GITHUB_PATH"
 
           mkdir -p "$RUNNER_TEMP/voices"
@@ -79,12 +80,90 @@ jobs:
 
       - name: Test free narration
         run: |
-          echo "Welcome to our space facts video." | piper --model "$PIPER_MODEL_PATH" --output_file /tmp/test.wav
+          echo "Welcome to today's trending video." | piper --model "$PIPER_MODEL_PATH" --output_file /tmp/test.wav
           test -s /tmp/test.wav
 
-      - name: Generate AI video
+      - name: Find today's trending topic
         run: |
-          node bin/cli.js create "3 Amazing Facts About Space" --short --recipe faceless-history
+          python3 - <<'PY'
+          import urllib.request
+          import xml.etree.ElementTree as ET
+          import datetime
+          import hashlib
+          import re
+
+          url = "https://trends.google.com/trending/rss?geo=US"
+
+          request = urllib.request.Request(
+              url,
+              headers={"User-Agent": "Mozilla/5.0"}
+          )
+
+          with urllib.request.urlopen(request, timeout=30) as response:
+              root = ET.fromstring(response.read())
+
+          allowed = re.compile(
+              r"\b(game|gaming|movie|film|trailer|"
+              r"technology|tech|iphone|android|"
+              r"software|robot|gaming console|"
+              r"basketball|football|tennis|soccer|"
+              r"baseball|hockey|entertainment|"
+              r"gaming update|minecraft|roblox|"
+              r"concert|festival|animation)\b",
+              re.I
+          )
+
+          excluded = re.compile(
+              r"\b(betting|gambling|casino|odds|"
+              r"death|dead|attack|shooting|war|"
+              r"alcohol|drugs|scandal|accident|"
+              r"injury|abuse|suicide|killed)\b",
+              re.I
+          )
+
+          candidates = []
+
+          for item in root.findall("./channel/item"):
+              title = (item.findtext("title") or "").strip()
+
+              context = " ".join(
+                  element.text or ""
+                  for element in item.iter()
+                  if element.tag.endswith(("title", "description"))
+              )
+
+              if title and allowed.search(context) and not excluded.search(context):
+                  candidates.append(title)
+
+          candidates = list(dict.fromkeys(candidates))
+
+          if not candidates:
+              raise SystemExit("No suitable trending topics found. Try again later.")
+
+          today = datetime.date.today().isoformat()
+          selected = min(
+              candidates,
+              key=lambda topic: hashlib.sha256(
+                  (today + topic).encode()
+              ).hexdigest()
+          )
+
+          with open("topic.txt", "w", encoding="utf-8") as file:
+              file.write(selected)
+
+          print("Today's date:", today)
+          print("Selected trending topic:", selected)
+          PY
+
+      - name: Generate trending AI video
+        run: |
+          topic="$(cat topic.txt)"
+
+          echo "Creating video about: $topic"
+
+          node bin/cli.js create \
+            "An engaging explainer about $topic. Explain the background and why people are interested. Do not invent current events or unverified facts." \
+            --short --style explainer
 
       - name: Check for video files
         run: |
@@ -101,7 +180,9 @@ jobs:
       - name: Save generated MP4
         uses: actions/upload-artifact@v4
         with:
-          name: generated-video
-          path: finished-videos/
+          name: trending-video
+          path: |
+            finished-videos/
+            topic.txt
           if-no-files-found: error
           retention-days: 7

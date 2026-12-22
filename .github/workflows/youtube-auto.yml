@@ -3,6 +3,9 @@ name: Generate Professional AI Short
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "30 15 * * *"
+      timezone: "America/New_York"
 
 permissions:
   contents: read
@@ -669,7 +672,7 @@ jobs:
               "background.mp4"
           )
 
-          # ADD CAPTIONS AND NARRATION
+          # ADD ANIMATED CAPTIONS AND NARRATION
 
           print("Adding animated captions...", flush=True)
 

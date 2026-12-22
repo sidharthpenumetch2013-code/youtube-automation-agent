@@ -1,5 +1,5 @@
 
-name: Generate AI Video
+name: Generate Free AI Video
 
 on:
   workflow_dispatch:
@@ -10,16 +10,27 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+
+    env:
+      OLLAMA_BASE_URL: http://127.0.0.1:11434/v1
+      OLLAMA_MODEL: qwen2.5:3b
+      TTS_PROVIDER: local
+      VIDEO_PROVIDER: slideshow
+      STOCK_BROLL_ENABLED: "false"
+      OPENAI_API_KEY: ""
+      GEMINI_API_KEY: ""
 
     steps:
       - name: Download repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
 
       - name: Install dependencies
@@ -31,26 +42,63 @@ jobs:
           sudo apt-get install -y ffmpeg
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Install free narration
         run: |
-          python3 -m pip install --user edge-tts
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          npx playwright install --with-deps chromium
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/ollama-install.sh
+          sh /tmp/ollama-install.sh
+          sudo systemctl start ollama
+
+      - name: Download free AI model
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:11434/api/tags; then
+              break
+            fi
+            sleep 2
+          done
+          ollama pull qwen2.5:3b
+
+      - name: Install free Piper narration
+        run: |
+          python3 -m venv "$RUNNER_TEMP/piper-env"
+          "$RUNNER_TEMP/piper-env/bin/pip" install piper-tts==1.4.2
+          echo "$RUNNER_TEMP/piper-env/bin" >> "$GITHUB_PATH"
+
+          mkdir -p "$RUNNER_TEMP/voices"
+          cd "$RUNNER_TEMP/voices"
+
+          "$RUNNER_TEMP/piper-env/bin/python" -m piper.download_voices en_US-lessac-medium
+
+          echo "PIPER_MODEL_PATH=$RUNNER_TEMP/voices/en_US-lessac-medium.onnx" >> "$GITHUB_ENV"
+
+      - name: Test free narration
+        run: |
+          echo "Welcome to our space facts video." | piper --model "$PIPER_MODEL_PATH" --output_file /tmp/test.wav
+          test -s /tmp/test.wav
 
       - name: Generate AI video
-        env:
-          TTS_PROVIDER: edge
-          EDGE_TTS_VOICE: en-US-AndrewNeural
-          OPENAI_API_KEY: ""
         run: |
-          node bin/cli.js create "3 Amazing Facts About Space" --recipe faceless-history
+          node bin/cli.js create "3 Amazing Facts About Space" --short --recipe faceless-history
+
+      - name: Check for video files
+        run: |
+          mkdir -p finished-videos
+
+          while IFS= read -r -d '' file; do
+            if ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$file" | grep -q audio; then
+              cp --parents "$file" finished-videos/
+            fi
+          done < <(find data -type f -name '*.mp4' -print0)
+
+          test -n "$(find finished-videos -name '*.mp4' -print -quit)"
 
       - name: Save generated MP4
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: generated-video
-          path: "**/*.mp4"
-          if-no-files-found: warn
+          path: finished-videos/
+          if-no-files-found: error
           retention-days: 7
